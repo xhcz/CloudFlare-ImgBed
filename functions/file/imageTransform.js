@@ -13,6 +13,19 @@ const OUTPUT_FORMATS = new Map([
 ]);
 
 export function parseImageTransform(url, accessConfig = {}) {
+    const preview = url.searchParams.get('imgbed-preview');
+    if (preview !== null) {
+        const size = preview === 'thumb' ? 320 : preview === 'screen' ? 1600 : null;
+        if (size === null || url.searchParams.getAll('imgbed-preview').length !== 1) {
+            return { requested: true, error: 'Invalid image preview size' };
+        }
+        return {
+            requested: true,
+            preview: true,
+            options: { width: size, height: size, fit: 'scale-down' },
+        };
+    }
+
     const widthResult = parseDimension(url.searchParams, 'width');
     const heightResult = parseDimension(url.searchParams, 'height');
     const fitResult = parseFit(url.searchParams);
@@ -105,7 +118,7 @@ export function validateImageTransformSource(imageTransform, env, fileType, file
 
     const metadataType = normalizeMimeType(fileType);
     const inferredType = metadataType || inferImageTypeFromFileName(fileName);
-    if (!inferredType || canTransformImageType(env, inferredType)) {
+    if (!inferredType || canTransformImageType(env, inferredType, imageTransform.preview)) {
         return null;
     }
 
@@ -122,6 +135,10 @@ export async function transformImageRequestViaUrl(context) {
     const { env, imageTransform, request } = context;
     if (!imageTransform?.requested || hasConfiguredImageProcessor(env)) {
         return null;
+    }
+
+    if (imageTransform.preview) {
+        return imageTransformError('No image preview processor is configured', 501);
     }
 
     // Image Resizing fetches the source through this same file route. Never
@@ -158,13 +175,16 @@ export async function transformImageRequestViaUrl(context) {
 
 export async function transformImageResponse(context, response) {
     const imageTransform = context.imageTransform;
+    if (imageTransform?.preview && response.status >= 300 && response.status < 400) {
+        return imageTransformError('Image preview source redirected', 422);
+    }
     if (!imageTransform?.requested || response.status !== 200 || !response.body) {
         return response;
     }
 
     const sourceType = normalizeMimeType(response.headers.get('Content-Type'));
-    const outputFormat = OUTPUT_FORMATS.get(sourceType);
-    if (!canTransformImageType(context.env, sourceType)) {
+    const outputFormat = imageTransform.preview ? 'image/webp' : OUTPUT_FORMATS.get(sourceType);
+    if (!canTransformImageType(context.env, sourceType, imageTransform.preview)) {
         if (imageTransform.fallback === 'original') {
             return response;
         }
@@ -187,7 +207,8 @@ export async function transformImageResponse(context, response) {
             response.body,
             imageTransform.options,
             sourceType,
-            outputFormat
+            outputFormat,
+            imageTransform.preview
         );
         if (fallbackResponse && !transformed.ok) {
             return fallbackResponse;
@@ -216,7 +237,7 @@ export async function transformImageResponse(context, response) {
     }
 }
 
-async function runImageTransform(env, stream, options, sourceType, outputFormat) {
+async function runImageTransform(env, stream, options, sourceType, outputFormat, preview) {
     const images = env?.IMAGES;
     if (images && typeof images.input === 'function') {
         const output = await images
@@ -224,7 +245,7 @@ async function runImageTransform(env, stream, options, sourceType, outputFormat)
             .transform(options)
             .output({
                 format: outputFormat,
-                ...(sourceType === 'image/gif' ? { anim: true } : {}),
+                ...(preview || sourceType === 'image/gif' ? { anim: !preview } : {}),
             });
         return output.response();
     }
@@ -235,6 +256,7 @@ async function runImageTransform(env, stream, options, sourceType, outputFormat)
             ...options,
             sourceType,
             outputFormat,
+            preview,
         });
     }
 
@@ -257,13 +279,13 @@ function hasConfiguredStreamImageProcessor(env) {
     return Boolean(processor && typeof processor.transform === 'function');
 }
 
-function canTransformImageType(env, sourceType) {
+function canTransformImageType(env, sourceType, preview = false) {
     if (!OUTPUT_FORMATS.has(sourceType)) {
         return false;
     }
 
     if (sourceType === 'image/gif') {
-        return hasConfiguredStreamImageProcessor(env);
+        return preview ? hasConfiguredImageProcessor(env) : hasConfiguredStreamImageProcessor(env);
     }
 
     if (sourceType === 'image/avif') {

@@ -32,7 +32,7 @@ export const dockerImageProcessor = {
             });
         }
 
-        const animated = options.sourceType === 'image/gif' || options.sourceType === 'image/webp';
+        const animated = !options.preview && (options.sourceType === 'image/gif' || options.sourceType === 'image/webp');
 
         let pipeline = sharp(input, {
             animated,
@@ -43,7 +43,7 @@ export const dockerImageProcessor = {
             width: options.width,
             height: options.height,
             fit: resolveSharpFit(options.fit),
-            withoutEnlargement: !options.fit,
+            withoutEnlargement: !options.fit || options.fit === 'scale-down',
         });
 
         pipeline = applyOutputFormat(pipeline, options.outputFormat);

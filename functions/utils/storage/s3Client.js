@@ -19,6 +19,11 @@ export function createS3Client(channel, options = {}) {
             secretAccessKey: channel.secretAccessKey,
         },
         forcePathStyle: channel.pathStyle || false,
+        // Some compatible endpoints cannot parse optional AWS checksum framing.
+        ...(channel.endpoint && {
+            requestChecksumCalculation: 'WHEN_REQUIRED',
+            responseChecksumValidation: 'WHEN_REQUIRED',
+        }),
         ...options,
     });
 

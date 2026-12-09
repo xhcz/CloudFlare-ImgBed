@@ -36,4 +36,27 @@ describe('image processing', () => {
         assert.equal(response.headers.get('Cache-Control'), 'private');
         assert.equal(await response.text(), 'scaled');
     });
+    it('uses fixed static preview sizes without original fallback', async () => {
+        const preview = parseImageTransform(new URL('https://test/file/a.gif?imgbed-preview=thumb&fallback=original'));
+        assert.deepEqual(preview.options, { width: 320, height: 320, fit: 'scale-down' });
+        assert.equal(preview.fallback, undefined);
+        assert.equal(parseImageTransform(new URL('https://test/file/a.gif?imgbed-preview=screen')).options.width, 1600);
+        assert.ok(parseImageTransform(new URL('https://test/file/a.gif?imgbed-preview=large')).error);
+        let outputOptions;
+        const env = { IMAGES: { input: () => ({ transform: () => ({ output: async (options) => {
+            outputOptions = options;
+            return { response: () => new Response('webp', { headers: { 'Content-Type': 'image/webp' } }) };
+        } }) }) } };
+        assert.equal(validateImageTransformSource(preview, env, 'image/gif', 'a.gif'), null);
+        const result = await transformImageResponse({ env, imageTransform: preview },
+            new Response('source', { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'private' } }));
+        assert.deepEqual(outputOptions, { format: 'image/webp', anim: false });
+        assert.equal(result.headers.get('Cache-Control'), 'private');
+        assert.equal(await result.text(), 'webp');
+        const redirected = await transformImageResponse({ env, imageTransform: preview },
+            Response.redirect('https://test/original.gif'));
+        assert.equal(redirected.status, 422);
+        assert.equal(redirected.headers.has('Location'), false);
+    });
+
 });
