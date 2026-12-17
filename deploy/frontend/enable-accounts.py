@@ -2,10 +2,11 @@
 from pathlib import Path
 import gzip
 import hashlib
+import re
 
 root = Path(__file__).resolve().parents[2] / 'frontend-dist'
-chunk = root / 'js/375.43b3c74e.js'
-entry = root / 'js/app.b6b1d908.js'
+chunk = root / 'js/783.d822edba.js'
+entry = root / 'js/app.29e6cfda.js'
 
 def change(text, old, new):
     if text.count(old) != 1:
@@ -13,8 +14,11 @@ def change(text, old, new):
     return text.replace(old, new)
 
 def write(path, text):
-    path.write_text(text)
-    path.with_suffix(path.suffix + '.gz').write_bytes(gzip.compress(text.encode(), mtime=0))
+    data = text.encode('utf-8')
+    path.write_bytes(data)
+    with path.with_suffix(path.suffix + '.gz').open('wb') as output:
+        with gzip.GzipFile(filename='', mode='wb', compresslevel=9, fileobj=output, mtime=0) as archive:
+            archive.write(data)
 
 def build(path, text):
     text = text.split('//# sourceMappingURL=')[0]
@@ -23,7 +27,12 @@ def build(path, text):
     return digest
 
 def main():
-    text = chunk.read_text()
+    html = (root / 'index.html').read_text(encoding='utf-8')
+    # Never point a newer upstream HTML/CSS release at the previous JS runtime.
+    loaders = re.findall(r'src="/js/(app\.[0-9a-f]{8}\.js)"', html)
+    if len(loaders) != 1 or loaders[0] not in (entry.name, 'app.9ddaf0a8.js', 'app.1462cc25.js'):
+        raise ValueError('Unrecognized app loader; rebase both frontend patches first')
+    text = chunk.read_text(encoding='utf-8')
     text = change(text, 'const Ge=[{value:"telegram"', 'const Ge=[{value:"auto",label:"自动分流"},{value:"telegram"')
     text = change(text, 'hasConfiguredChannels(e){const', 'hasConfiguredChannels(e){if(e==="auto")return Array.isArray(this.availableChannels.auto);const')
     text = change(text, '"all"===this.channelVisibility?Ge:', '"all"===this.channelVisibility?Ge.filter(e=>e.value!=="auto"||this.hasConfiguredChannels("auto")):')
@@ -33,10 +42,8 @@ def main():
     text = change(text, 'i="discord"===o?9437184', 'i=("auto"===o||"discord"===o)?9437184')
     text = change(text, 't.append("totalChunks",s.toString())', 't.append("originalFileSize",String(l)),t.append("totalChunks",s.toString())')
     chunk_hash = build(chunk, text)
-    entry_hash = build(entry, change(entry.read_text(), '375:"43b3c74e"', f'375:"{chunk_hash}"'))
-    html = (root / 'index.html').read_text()
-    import re
-    html = re.sub(r'app\.[a-f0-9]{8}\.js', f'app.{entry_hash}.js', html)
+    entry_hash = build(entry, change(entry.read_text(encoding='utf-8'), '783:"d822edba"', f'783:"{chunk_hash}"'))
+    html = change(html, f'src="/js/{loaders[0]}"', f'src="/js/app.{entry_hash}.js"')
     if 'account/navigation.js' not in html:
         html = change(html, '</body>', '<script type="module" src="/account/navigation.js"></script></body>')
     write(root / 'index.html', html)
